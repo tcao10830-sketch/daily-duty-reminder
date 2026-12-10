@@ -71,7 +71,7 @@ Deno.serve(async (req: Request) => {
   const { data: stateRow, error: stateError } = await supabase
     .from('preview_notification_state')
     .select('payload')
-    .eq('id', 'preview')
+    .eq('id', 'daily-duty-preview')
     .maybeSingle();
   if (stateError) return Response.json({ error: stateError.message }, { status: 500 });
   if (!stateRow?.payload) return Response.json({ ok: true, processed: 0, reason: 'No Preview state yet.' });

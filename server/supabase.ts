@@ -150,7 +150,7 @@ export async function syncPreviewNotificationState(payload: Record<string, unkno
       Prefer: 'resolution=merge-duplicates,return=minimal',
     },
     body: JSON.stringify({
-      id: 'preview',
+      id: 'daily-duty-preview',
       payload,
       updated_at: new Date().toISOString(),
     }),
