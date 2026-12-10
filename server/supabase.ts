@@ -141,6 +141,22 @@ export async function loadLegacyDatabaseRows(): Promise<Record<string, Record<st
   return Object.fromEntries(entries);
 }
 
+/** Mirror only the minimal Preview push/deadline state; never writes to app tables or the SQLite backup bucket. */
+export async function syncPreviewNotificationState(payload: Record<string, unknown>): Promise<void> {
+  await request('/rest/v1/preview_notification_state?on_conflict=id', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates,return=minimal',
+    },
+    body: JSON.stringify({
+      id: 'preview',
+      payload,
+      updated_at: new Date().toISOString(),
+    }),
+  });
+}
+
 function safeName(name: string) {
   return name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120) || 'upload';
 }

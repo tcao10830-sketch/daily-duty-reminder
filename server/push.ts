@@ -82,6 +82,10 @@ function studentCopy(type: string, title: string, body: string) {
 }
 
 export async function sendPushNotification(userId: string, type: string, title: string, body: string, entityId: string) {
+  // Deadline push delivery is handled by the isolated Supabase worker on Preview,
+  // so it continues while the Render web service is asleep.
+  if (process.env.PREVIEW_NOTIFICATION_SYNC_ENABLED === 'true'
+    && ['deadline_24h', 'deadline_1h', 'task_overdue', 'student_overdue'].includes(type)) return;
   if (!pushReady) return;
   const user = db.prepare('SELECT role FROM users WHERE id = ?').get(userId) as { role: string } | undefined;
   if (!user) return;

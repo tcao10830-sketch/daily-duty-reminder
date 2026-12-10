@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.ts';
-import { downloadDatabaseSnapshot, uploadDatabaseSnapshot, loadLegacyDatabaseRows } from './supabase.ts';
+import { downloadDatabaseSnapshot, uploadDatabaseSnapshot, loadLegacyDatabaseRows, syncPreviewNotificationState } from './supabase.ts';
 
 const dataDir = join(process.cwd(), 'data');
 mkdirSync(dataDir, { recursive: true });
@@ -218,6 +218,47 @@ const assignmentColumns = db.prepare('PRAGMA table_info(task_assignments)').all(
 if (!assignmentColumns.some((column) => column.name === 'submitted_at')) db.exec('ALTER TABLE task_assignments ADD COLUMN submitted_at TEXT');
 if (!assignmentColumns.some((column) => column.name === 'revision_deadline_at')) db.exec('ALTER TABLE task_assignments ADD COLUMN revision_deadline_at TEXT');
 
+function buildPreviewNotificationState() {
+  const users = db.prepare('SELECT id, role FROM users').all() as { id: string; role: string }[];
+  const assignments = db.prepare(`
+    SELECT
+      a.id AS assignment_id,
+      a.student_id,
+      t.teacher_id,
+      t.title,
+      t.penalty,
+      t.deadline_date,
+      t.deadline_time,
+      a.revision_deadline_at,
+      a.submitted_at,
+      k.completed_at
+    FROM task_assignments a
+    JOIN tasks t ON t.id = a.task_id
+    LEFT JOIN task_completions k ON k.assignment_id = a.id
+    WHERE t.status = 'active'
+  `).all();
+  const subscriptions = (db.prepare('SELECT user_id, subscription_json FROM push_subscriptions').all() as { user_id: string; subscription_json: string }[])
+    .flatMap((row) => {
+      try {
+        return [{ user_id: row.user_id, subscription: JSON.parse(row.subscription_json) }];
+      } catch {
+        return [];
+      }
+    });
+  return { users, assignments, subscriptions, generated_at: new Date().toISOString() };
+}
+
+async function syncPreviewNotificationSnapshot(): Promise<void> {
+  if (process.env.PREVIEW_NOTIFICATION_SYNC_ENABLED !== 'true') return;
+  try {
+    await syncPreviewNotificationState(buildPreviewNotificationState());
+  } catch (error) {
+    // The app's SQLite snapshot remains the source of truth. A mirror failure
+    // must never fail a student/teacher action or block durable DB persistence.
+    console.error('Preview notification mirror sync failed:', error);
+  }
+}
+
 async function persistSnapshot(): Promise<void> {
   if (!cloudPersistenceEnabled) return;
   const snapshotPath = join(dataDir, `snapshot-${randomUUID()}.sqlite`);
@@ -225,6 +266,7 @@ async function persistSnapshot(): Promise<void> {
     db.exec('PRAGMA wal_checkpoint(FULL)');
     db.exec(`VACUUM INTO '${snapshotPath.replace(/'/g, "''")}'`);
     await uploadDatabaseSnapshot(gzipSync(readFileSync(snapshotPath)));
+    await syncPreviewNotificationSnapshot();
   } finally {
     if (existsSync(snapshotPath)) unlinkSync(snapshotPath);
   }
@@ -281,6 +323,9 @@ if (recoveryPassword) {
     await persistSnapshot();
   }
 }
+
+// Prime the isolated Preview worker mirror after restoring the authoritative SQLite snapshot.
+await syncPreviewNotificationSnapshot();
 
 let queue: Promise<unknown> = Promise.resolve();
 
