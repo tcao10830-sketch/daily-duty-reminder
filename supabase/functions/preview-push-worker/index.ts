@@ -5,6 +5,7 @@ import webpush from 'npm:web-push@3.6.7';
 type Assignment = {
   assignment_id: string;
   student_id: string;
+  student_name: string;
   teacher_id: string;
   title: string;
   penalty: string;
@@ -22,7 +23,6 @@ type State = {
 
 const url = Deno.env.get('SUPABASE_URL')!;
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const cronSecret = Deno.env.get('PREVIEW_PUSH_CRON_SECRET') || '';
 const publicKey = Deno.env.get('PUSH_VAPID_PUBLIC_KEY') || '';
 const privateKey = Deno.env.get('PUSH_VAPID_PRIVATE_KEY') || '';
 const subject = Deno.env.get('PUSH_VAPID_SUBJECT') || 'mailto:admin@daily-duty-reminder.app';
@@ -53,7 +53,17 @@ function deadlineFor(row: Assignment): number {
 
 Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') return new Response('POST required', { status: 405 });
-  if (!cronSecret || req.headers.get('x-preview-push-secret') !== cronSecret) {
+  const presentedSecret = req.headers.get('x-preview-push-secret') || '';
+  if (!presentedSecret) return new Response('Unauthorized', { status: 401 });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(presentedSecret));
+  const presentedHash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const { data: workerConfig, error: configError } = await supabase
+    .from('preview_notification_config')
+    .select('secret_hash')
+    .eq('id', 'worker')
+    .maybeSingle();
+  if (configError) return Response.json({ error: configError.message }, { status: 500 });
+  if (!workerConfig?.secret_hash || workerConfig.secret_hash !== presentedHash) {
     return new Response('Unauthorized', { status: 401 });
   }
   if (!publicKey || !privateKey) return Response.json({ error: 'VAPID secrets are not configured.' }, { status: 503 });
@@ -99,7 +109,7 @@ Deno.serve(async (req: Request) => {
         userId: row.teacher_id,
         type: 'student_overdue',
         title: 'Nhiệm vụ của học sinh đã quá hạn',
-        body: 'Học sinh được giao chưa hoàn thành nhiệm vụ.',
+        body: `${row.student_name} chưa hoàn thành “${row.title}”.`,
         entityId: row.assignment_id,
       });
     }

@@ -224,6 +224,7 @@ function buildPreviewNotificationState() {
     SELECT
       a.id AS assignment_id,
       a.student_id,
+      u.name AS student_name,
       t.teacher_id,
       t.title,
       t.penalty,
@@ -234,6 +235,7 @@ function buildPreviewNotificationState() {
       k.completed_at
     FROM task_assignments a
     JOIN tasks t ON t.id = a.task_id
+    JOIN users u ON u.id = a.student_id
     LEFT JOIN task_completions k ON k.assignment_id = a.id
     WHERE t.status = 'active'
   `).all();
